@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Give a Claude Code session a private webhook URL."
 repository = "https://github.com/Alireza29675/claude-listen"
+license = "MIT"
 publish = false
 
 [dependencies]
