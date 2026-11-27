@@ -1,0 +1,5 @@
+{
+  "name": "claude-listen",
+  "version": "0.1.0",
+  "description": "Copy this session's webhook URL and see when its key rotates. Loaded by the claude-listen command."
+}
