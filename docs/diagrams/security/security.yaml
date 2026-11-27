@@ -26,8 +26,8 @@ messages:
   - "server --> claude: ok + time left"
   - "claude --> you: copied, expires in 1h 59m"
   - "you ~> service: give it the URL"
-  - "service -> server: POST + key + parameters"
-  - note: refuse browsers · check the key · validate · rate-limit · clean
+  - "service -> server: POST + key + any params"
+  - note: refuse browsers · check the key · check params · rate-limit · clean
     over: [server]
   - block: alt
     label: a check fails
@@ -36,7 +36,7 @@ messages:
     else:
       - label: every check passes
         messages:
-          - "server ~> claude: channel message"
+          - "server ~> claude: channel message + params as labels"
           - "server --> service: 202 + message id"
   - block: opt
     label: reply_to was sent
