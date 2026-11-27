@@ -3,6 +3,7 @@
 //! It listens on `127.0.0.1`, checks the key, cleans what arrives and pushes
 //! it into the session as a channel notification over MCP.
 
+pub mod control;
 pub mod http;
 pub mod key;
 pub mod limits;
@@ -13,6 +14,7 @@ mod state;
 mod tests;
 
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,10 +22,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
-use tokio::net::TcpListener;
+use subtle::ConstantTimeEq;
+use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
+use zeroize::Zeroizing;
 
+use crate::clipboard::{self, Clipboard};
 use crate::paths;
 use key::Keys;
 use limits::Limits;
@@ -33,6 +38,8 @@ use request::Params;
 pub const ROLE: &str = "--listen-internal-serve";
 
 const ROTATION_CHECK: Duration = Duration::from_secs(5);
+/// How long the copied URL may stay on the clipboard.
+pub const CLIPBOARD_LIFETIME: Duration = Duration::from_secs(180);
 
 pub struct Config {
     pub dir: PathBuf,
@@ -64,6 +71,16 @@ impl Config {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub struct AlreadyRegistered;
+
+#[derive(Debug, PartialEq)]
+pub enum CopyError {
+    NotRegistered,
+    Denied,
+    Clipboard,
+}
+
 pub struct App {
     pub config: Config,
     pub port: u16,
@@ -71,10 +88,25 @@ pub struct App {
     limits: Mutex<Limits>,
     outgoing: mpsc::UnboundedSender<Value>,
     is_connected: AtomicBool,
+    clipboard: Arc<dyn Clipboard>,
+    /// The plugin's registration proof, set once.
+    registration: Mutex<Option<Zeroizing<String>>>,
+    /// Clipboard change count right after our last copy.
+    copied: Mutex<Option<i64>>,
 }
 
 impl App {
     pub fn new(config: Config, port: u16, keys: Keys, outgoing: mpsc::UnboundedSender<Value>) -> Self {
+        Self::with_clipboard(config, port, keys, outgoing, clipboard::system())
+    }
+
+    pub fn with_clipboard(
+        config: Config,
+        port: u16,
+        keys: Keys,
+        outgoing: mpsc::UnboundedSender<Value>,
+        clipboard: Arc<dyn Clipboard>,
+    ) -> Self {
         Self {
             config,
             port,
@@ -82,15 +114,18 @@ impl App {
             limits: Mutex::new(Limits::default()),
             outgoing,
             is_connected: AtomicBool::new(false),
+            clipboard,
+            registration: Mutex::new(None),
+            copied: Mutex::new(None),
         }
     }
 
     pub fn keys(&self) -> MutexGuard<'_, Keys> {
-        self.keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.keys)
     }
 
     pub fn limits(&self) -> MutexGuard<'_, Limits> {
-        self.limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.limits)
     }
 
     pub fn send(&self, message: Value) {
@@ -123,23 +158,80 @@ impl App {
         Some(id)
     }
 
+    /// Only the first registration counts. The plugin registers at session
+    /// start, before Claude can run anything.
+    pub fn register_plugin(&self, proof: &str) -> Result<(), AlreadyRegistered> {
+        let mut registration = lock(&self.registration);
+        if registration.is_some() {
+            return Err(AlreadyRegistered);
+        }
+        *registration = Some(Zeroizing::new(proof.to_owned()));
+        Ok(())
+    }
+
+    /// Copies the URL for the registered plugin. Returns the key's time left.
+    pub fn copy_url(&self, proof: &str, now: SystemTime) -> Result<Option<Duration>, CopyError> {
+        match &*lock(&self.registration) {
+            None => return Err(CopyError::NotRegistered),
+            Some(registered) if !bool::from(registered.as_bytes().ct_eq(proof.as_bytes())) => {
+                return Err(CopyError::Denied);
+            }
+            Some(_) => {}
+        }
+        self.rotate_if_expired(now);
+        let (url, left) = {
+            let keys = self.keys();
+            let url = Zeroizing::new(format!("http://127.0.0.1:{}/?key={}", self.port, keys.current()));
+            (url, keys.remaining(now))
+        };
+        let change = self.clipboard.write_concealed(&url).map_err(|_| CopyError::Clipboard)?;
+        *lock(&self.copied) = Some(change);
+        self.clear_clipboard_later(change);
+        Ok(left)
+    }
+
+    fn clear_clipboard_later(&self, change: i64) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let clipboard = self.clipboard.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(CLIPBOARD_LIFETIME).await;
+            clipboard.clear_if_unchanged(change);
+        });
+    }
+
+    /// Clears our URL from the clipboard if it is still the last thing copied.
+    fn clear_clipboard_now(&self) {
+        if let Some(change) = lock(&self.copied).take() {
+            self.clipboard.clear_if_unchanged(change);
+        }
+    }
+
     pub fn write_state(&self) -> io::Result<()> {
         let keys = self.keys();
         state::write(&self.config.dir, self.port, keys.generation(), keys.expires_at())
     }
 
-    /// Rotates an expired key and tells the plugin through `state.json`.
+    /// Rotates an expired key, drops the old URL from the clipboard and tells
+    /// the plugin through `state.json`.
     pub fn rotate_if_expired(&self, now: SystemTime) -> bool {
         let rotated = self.keys().rotate_if_expired(now);
         if rotated {
+            self.clear_clipboard_now();
             let _ = self.write_state();
         }
         rotated
     }
 
     fn shutdown(&self) {
+        self.clear_clipboard_now();
         let _ = std::fs::remove_dir_all(&self.config.dir);
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub fn main() -> ExitCode {
@@ -171,12 +263,18 @@ async fn run(config: Config) -> io::Result<()> {
     paths::create_private_dir(&config.dir)?;
     let listener = TcpListener::bind(("127.0.0.1", config.port)).await?;
     let port = listener.local_addr()?.port();
+    let socket_path = config.dir.join(paths::SOCKET_FILE);
+    let _ = std::fs::remove_file(&socket_path);
+    let control = UnixListener::bind(&socket_path)?;
+    std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
+
     let keys = Keys::new(config.ttl, SystemTime::now());
     let (outgoing, outgoing_rx) = mpsc::unbounded_channel();
     let app = Arc::new(App::new(config, port, keys, outgoing));
     app.write_state()?;
 
     tokio::spawn(http::serve(app.clone(), listener));
+    tokio::spawn(control::serve(app.clone(), control));
     if app.config.ttl.is_some() {
         tokio::spawn(rotate_on_expiry(app.clone()));
     }

@@ -22,6 +22,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 url = "2"
 zeroize = "1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
+
 [profile.release]
 lto = true
 codegen-units = 1
