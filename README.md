@@ -2,7 +2,7 @@
 
 Give your Claude Code session its own private webhook URL. Anything that can send an HTTP request (a script, n8n, a CI job, a Shortcut) can then drop a message right into the session you're working in.
 
-![claude-listen wraps Claude Code and runs a webhook server next to it. An external service POSTs a message with the key and any parameters, and it reaches the session as a channel message.](docs/diagrams/overview/overview.dark.png)
+![Running claude-listen, copying the URL, an external service posting with custom parameters, and the message arriving in the session.](docs/demo.gif)
 
 ## Install
 
@@ -37,6 +37,12 @@ It lands in the session, and Claude sees `repo` and `priority` next to the messa
 Every parameter passes through like that, within [a few rules](SECURITY.md#what-passes-through). Add `&reply_to=<your endpoint>` and Claude posts its answer there.
 
 The key rotates every 2 hours. The chat tells you when it does, and you copy the new URL. `--listen-ttl 30m` changes that, and `--listen-ttl 0` keeps one key for the whole session.
+
+## How it works
+
+claude-listen starts Claude Code with a small webhook server next to it. A message that passes the key check reaches your session through a Claude Code channel.
+
+![claude-listen wraps Claude Code and runs a webhook server next to it. An external service POSTs a message with the key and any parameters, and it reaches the session as a channel message.](docs/diagrams/overview/overview.dark.png)
 
 ## Security
 
