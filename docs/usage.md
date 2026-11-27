@@ -21,14 +21,14 @@ POST http://127.0.0.1:<port>/?key=<key>
 
 The body is the message: plain text or JSON, up to the size limit.
 
+Two parameters mean something to claude-listen:
+
 | Parameter | |
 | --- | --- |
 | `key` | Required. You can send it as `Authorization: Bearer <key>` instead. |
-| `from` | Who's sending, like `ci` or `n8n`. Letters, digits, `.`, `_` and `-`. |
 | `reply_to` | An `http` or `https` URL where Claude can post its answer. |
-| anything else | Shows up as a label Claude can read. Up to 10, names in `a-z 0-9 _`. |
 
-A CI job could send:
+Every other parameter passes straight through as a label Claude can read, within [a few rules](../SECURITY.md#what-passes-through). A CI job could send:
 
 ```bash
 curl -X POST "$URL&from=ci&repo=doppio&run=1234" -d "build failed on main"
