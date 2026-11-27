@@ -8,6 +8,7 @@ pub mod http;
 pub mod key;
 pub mod limits;
 pub mod mcp;
+pub mod reply;
 pub mod request;
 mod state;
 #[cfg(test)]
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 use subtle::ConstantTimeEq;
@@ -32,6 +33,7 @@ use crate::clipboard::{self, Clipboard};
 use crate::paths;
 use key::Keys;
 use limits::Limits;
+use reply::Replies;
 use request::Params;
 
 /// Argument the launcher's MCP config uses to start this role.
@@ -93,6 +95,8 @@ pub struct App {
     registration: Mutex<Option<Zeroizing<String>>>,
     /// Clipboard change count right after our last copy.
     copied: Mutex<Option<i64>>,
+    replies: Mutex<Replies>,
+    http_client: reqwest::Client,
 }
 
 impl App {
@@ -117,6 +121,8 @@ impl App {
             clipboard,
             registration: Mutex::new(None),
             copied: Mutex::new(None),
+            replies: Mutex::new(Replies::default()),
+            http_client: reply::client(),
         }
     }
 
@@ -126,6 +132,14 @@ impl App {
 
     pub fn limits(&self) -> MutexGuard<'_, Limits> {
         lock(&self.limits)
+    }
+
+    pub fn replies(&self) -> MutexGuard<'_, Replies> {
+        lock(&self.replies)
+    }
+
+    pub fn http_client(&self) -> &reqwest::Client {
+        &self.http_client
     }
 
     pub fn send(&self, message: Value) {
@@ -150,6 +164,7 @@ impl App {
         meta.insert("message_id".into(), id.clone().into());
         if let Some(reply_to) = params.reply_to {
             meta.insert("reply_to".into(), reply_to.as_str().into());
+            self.replies().add(id.clone(), reply_to, Instant::now());
         }
         for (name, value) in params.labels {
             meta.insert(name, value.into());
@@ -213,11 +228,12 @@ impl App {
         state::write(&self.config.dir, self.port, keys.generation(), keys.expires_at())
     }
 
-    /// Rotates an expired key, drops the old URL from the clipboard and tells
-    /// the plugin through `state.json`.
+    /// Rotates an expired key, forgets pending reply addresses, drops the old
+    /// URL from the clipboard and tells the plugin through `state.json`.
     pub fn rotate_if_expired(&self, now: SystemTime) -> bool {
         let rotated = self.keys().rotate_if_expired(now);
         if rotated {
+            self.replies().clear();
             self.clear_clipboard_now();
             let _ = self.write_state();
         }
