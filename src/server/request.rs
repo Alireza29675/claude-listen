@@ -10,17 +10,15 @@ use url::Url;
 pub const MAX_LABELS: usize = 10;
 pub const MAX_LABEL_NAME: usize = 32;
 pub const MAX_LABEL_VALUE: usize = 200;
-pub const MAX_FROM: usize = 64;
 pub const MAX_REPLY_TO: usize = 2048;
 
 /// Names a sender may not use for a label, because the server sets them or
 /// they would look like something the server vouches for.
-const RESERVED: &[&str] = &["key", "source", "from", "reply_to", "message_id"];
+const RESERVED: &[&str] = &["key", "source", "reply_to", "message_id"];
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Params {
     pub key: Option<String>,
-    pub from: Option<String>,
     pub reply_to: Option<Url>,
     pub labels: Vec<(String, String)>,
 }
@@ -28,7 +26,6 @@ pub struct Params {
 #[derive(Debug, PartialEq)]
 pub enum ParamError {
     Repeated(String),
-    BadFrom,
     BadReplyTo,
     BadLabelName(String),
     Reserved(String),
@@ -40,7 +37,6 @@ impl fmt::Display for ParamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Repeated(name) => write!(f, "`{name}` is given more than once"),
-            Self::BadFrom => write!(f, "`from` must be 1-{MAX_FROM} characters from A-Z a-z 0-9 . _ -"),
             Self::BadReplyTo => write!(
                 f,
                 "`reply_to` must be an http or https URL without a username or password"
@@ -74,7 +70,6 @@ pub fn parse_params(query: Option<&str>) -> Result<Params, ParamError> {
         }
         match name.as_ref() {
             "key" => params.key = Some(value.into_owned()),
-            "from" => params.from = Some(parse_from(&value)?),
             "reply_to" => params.reply_to = Some(parse_reply_to(&value)?),
             _ => {
                 check_label_name(&name)?;
@@ -89,14 +84,6 @@ pub fn parse_params(query: Option<&str>) -> Result<Params, ParamError> {
         }
     }
     Ok(params)
-}
-
-fn parse_from(value: &str) -> Result<String, ParamError> {
-    let valid = (1..=MAX_FROM).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    valid.then(|| value.to_owned()).ok_or(ParamError::BadFrom)
 }
 
 fn parse_reply_to(value: &str) -> Result<Url, ParamError> {
@@ -193,14 +180,13 @@ mod tests {
     }
 
     #[test]
-    fn reads_known_parameters_and_labels() {
-        let params = parse("key=abc&from=ci&reply_to=https%3A%2F%2Fexample.com%2Fhook&repo=doppio&run=12").unwrap();
+    fn passes_every_other_parameter_through_as_a_label() {
+        let params = parse("key=abc&from=ci&reply_to=https%3A%2F%2Fexample.com%2Fhook&repo=doppio").unwrap();
         assert_eq!(params.key.as_deref(), Some("abc"));
-        assert_eq!(params.from.as_deref(), Some("ci"));
         assert_eq!(params.reply_to.unwrap().as_str(), "https://example.com/hook");
         assert_eq!(
             params.labels,
-            vec![("repo".into(), "doppio".into()), ("run".into(), "12".into())]
+            vec![("from".into(), "ci".into()), ("repo".into(), "doppio".into())]
         );
     }
 
@@ -246,14 +232,6 @@ mod tests {
             Err(ParamError::LabelTooLong("note".into()))
         );
         assert!(parse(&format!("note={}", "x".repeat(200))).is_ok());
-    }
-
-    #[test]
-    fn validates_from() {
-        assert!(parse("from=n8n.prod_1-a").is_ok());
-        assert_eq!(parse("from=a%20b"), Err(ParamError::BadFrom));
-        assert_eq!(parse("from="), Err(ParamError::BadFrom));
-        assert_eq!(parse(&format!("from={}", "a".repeat(65))), Err(ParamError::BadFrom));
     }
 
     #[test]

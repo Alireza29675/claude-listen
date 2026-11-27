@@ -158,9 +158,6 @@ impl App {
         }
         let id = format!("m_{}", key::random_hex(4));
         let mut meta = Map::new();
-        if let Some(from) = params.from {
-            meta.insert("from".into(), from.into());
-        }
         meta.insert("message_id".into(), id.clone().into());
         if let Some(reply_to) = params.reply_to {
             meta.insert("reply_to".into(), reply_to.as_str().into());
