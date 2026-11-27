@@ -4,8 +4,10 @@
 //! Claude Code starts next to itself, and a small helper the plugin uses to
 //! ask the server to copy the URL.
 
+pub mod cli;
 pub mod clipboard;
 pub mod helper;
+pub mod launcher;
 pub mod paths;
 pub mod server;
 
