@@ -1,0 +1,48 @@
+kind: sequence
+title: How the key protects a session
+subtitle: From copying the URL to a message reaching Claude
+participants:
+  - id: you
+    label: You
+    icon: user
+  - id: claude
+    label: Claude Code
+    icon: terminal
+    about: Your session, with the claude-listen plugin loaded.
+  - id: server
+    label: Webhook server
+    icon: webhook
+    about: Listens on 127.0.0.1 on a random port. The key lives only in its memory.
+    sources: [src/server/mod.rs]
+  - id: service
+    label: External service
+    icon: plug
+messages:
+  - note: A new 256-bit key, only in memory
+    over: [server]
+  - "you -> claude: /claude-listen:copy-url"
+  - { from: claude, to: server, label: "copy, with the plugin's proof", kind: sync, about: "The plugin registered a random proof at session start, before Claude could act, so a command Claude runs can't trigger a copy.", sources: [src/server/control.rs] }
+  - "server ..> you: URL on the clipboard for 3 min"
+  - "server --> claude: ok + time left"
+  - "claude --> you: copied, expires in 1h 59m"
+  - "you ~> service: give it the URL"
+  - "service -> server: POST + key + parameters"
+  - note: refuse browsers · check the key · validate · rate-limit · clean
+    over: [server]
+  - block: alt
+    label: a check fails
+    messages:
+      - "server --> service: 401 · 403 · 400 · 429"
+    else:
+      - label: every check passes
+        messages:
+          - "server ~> claude: channel message"
+          - "server --> service: 202 + message id"
+  - block: opt
+    label: reply_to was sent
+    messages:
+      - "claude -> server: reply tool"
+      - "server ~> service: POST the answer to reply_to"
+      - "server --> claude: sent"
+  - note: Every 2 hours the key rotates and the old URL gets 401
+    over: [server, service]

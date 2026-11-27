@@ -2,23 +2,7 @@
 
 Give your Claude Code session its own private webhook URL. Anything that can send an HTTP request (a script, n8n, a CI job, a Shortcut) can then drop a message right into the session you're working in.
 
-```mermaid
-sequenceDiagram
-    participant You
-    participant Listen as claude-listen
-    participant Claude as Claude Code
-    participant Tool as Your tool
-    You->>Listen: run claude-listen in your terminal
-    Listen->>Claude: start the session with a private URL
-    You->>Claude: type /claude-listen:copy-url
-    Claude->>Listen: ask for the URL
-    Listen-->>You: URL on your clipboard
-    You->>Tool: paste the URL
-    Tool->>Listen: POST "the build on main failed"
-    Listen->>Claude: the message appears in the chat
-    Claude->>Listen: answer with the reply tool
-    Listen-->>Tool: POST the answer to reply_to (if you sent one)
-```
+![claude-listen wraps Claude Code and runs a webhook server next to it. An external service POSTs a message with the key, and it reaches the session as a channel message.](docs/diagrams/overview/overview.dark.png)
 
 ## Install
 
@@ -54,11 +38,16 @@ Want an answer back? Add `&reply_to=<your endpoint>` and Claude posts its reply 
 
 The key rotates every 2 hours. The chat tells you when it does, and you copy the new URL. `--listen-ttl 30m` changes that, and `--listen-ttl 0` keeps one key for the whole session.
 
-## Good to know
+## Security
 
-- Treat the URL like a password.
-- Send the key as `Authorization: Bearer <key>` when your tool can, so it stays out of logs.
-- Keep the TTL short unless an automation feeds the session.
-- Messages are requests from an automation, not from you. Claude still asks before anything risky.
+![You copy the URL with the plugin's proof, an external service POSTs with the key, and the server checks everything before a message reaches Claude.](docs/diagrams/security/security.dark.png)
+
+- The URL works like a password. Anyone who has it can put text in front of Claude until the key rotates or the session ends.
+- The key lives only in the server's memory. It's never printed or written to disk, and Claude never sees it.
+- Only requests from your own Mac get in, and requests from browsers are refused.
+- Wrong keys lock the door for a minute, and messages are capped at 30 a minute and 64 KB each by default.
+- Messages count as requests from an automation, not from you, and your permission prompts stay on.
+- Send the key as `Authorization: Bearer <key>` when your tool can, so it stays out of logs and shell history.
+- The copied URL clears from your clipboard after 3 minutes, and clipboard-history apps skip it.
 
 More in [usage](docs/usage.md), [how it works](docs/how-it-works.md) and [security](docs/security.md).

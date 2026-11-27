@@ -1,0 +1,50 @@
+kind: architecture
+title: claude-listen
+subtitle: A private webhook into your Claude Code session
+direction: right
+layout:
+  elk.layered.nodePlacement.strategy: NETWORK_SIMPLEX
+tiers: [outside, wrapper]
+groups:
+  - id: listen
+    label: claude-listen
+    tier: wrapper
+    tone: violet
+    about: The command you run instead of claude. It starts Claude Code for you and runs the webhook server next to it, for that session only.
+nodes:
+  - id: service
+    label: External service
+    sub: script · n8n · CI
+    icon: plug
+    tier: outside
+    about: Anything that can send an HTTP request and has the URL with its key. It runs on this Mac, because the server only listens on 127.0.0.1.
+  - id: params
+    label: "+ from · reply_to · labels"
+    shape: note
+    tier: outside
+    about: from names the sender, reply_to asks Claude for an answer, and any other parameter arrives as a label Claude can read.
+    sources: [src/server/request.rs]
+  - id: server
+    label: Webhook server
+    sub: 127.0.0.1 · key required
+    icon: webhook
+    group: listen
+    tone: blue
+    about: Listens on 127.0.0.1 on a random port. It checks the key, which lives only in its memory and rotates every 2 hours, then validates and cleans the message before passing it on.
+    sources: [src/server/http.rs, src/server/key.rs]
+  - id: claude
+    label: Claude Code
+    sub: your session
+    icon: terminal
+    group: listen
+    tone: accent
+    about: Your normal interactive session. Messages show up in the chat, and Claude can answer the sender with the reply tool.
+edges:
+  - { from: service, to: server, label: POST + key, kind: sync, main: true }
+  - { from: params, to: server, kind: weak }
+  - { from: server, to: claude, label: channel message, kind: async, main: true, about: "Sent as a notifications/claude/channel event over MCP, so it shows up in the chat." }
+flows:
+  - label: A message
+    steps:
+      - { edge: "service -> server", text: The service POSTs a message with the key and any parameters }
+      - { edge: "server -> claude", text: The server checks it and pushes it into the session through a Claude Code channel }
