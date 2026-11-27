@@ -5,14 +5,19 @@ Give your Claude Code session its own private webhook URL. Anything that can sen
 ```mermaid
 sequenceDiagram
     participant You
+    participant Listen as claude-listen
     participant Claude as Claude Code
     participant Tool as Your tool
-    You->>Claude: claude-listen
-    You->>Claude: /claude-listen:copy-url
-    Claude-->>You: URL on your clipboard
+    You->>Listen: run claude-listen in your terminal
+    Listen->>Claude: start the session with a private URL
+    You->>Claude: type /claude-listen:copy-url
+    Claude->>Listen: ask for the URL
+    Listen-->>You: URL on your clipboard
     You->>Tool: paste the URL
-    Tool->>Claude: POST "the build on main failed"
-    Claude-->>Tool: reply (if you asked for one)
+    Tool->>Listen: POST "the build on main failed"
+    Listen->>Claude: the message appears in the chat
+    Claude->>Listen: answer with the reply tool
+    Listen-->>Tool: POST the answer to reply_to (if you sent one)
 ```
 
 ## Install
