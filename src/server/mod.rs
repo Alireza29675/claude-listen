@@ -93,8 +93,8 @@ pub struct App {
     clipboard: Arc<dyn Clipboard>,
     /// The plugin's registration proof, set once.
     registration: Mutex<Option<Zeroizing<String>>>,
-    /// Clipboard change count right after our last copy.
-    copied: Mutex<Option<i64>>,
+    /// What we last put on the clipboard: its change count and text.
+    copied: Mutex<Option<(i64, Zeroizing<String>)>>,
     replies: Mutex<Replies>,
     http_client: reqwest::Client,
 }
@@ -200,26 +200,26 @@ impl App {
             (url, keys.remaining(now))
         };
         let change = self.clipboard.write_concealed(&url).map_err(|_| CopyError::Clipboard)?;
-        *lock(&self.copied) = Some(change);
-        self.clear_clipboard_later(change);
+        self.clear_clipboard_later(change, url.clone());
+        *lock(&self.copied) = Some((change, url));
         Ok(left)
     }
 
-    fn clear_clipboard_later(&self, change: i64) {
+    fn clear_clipboard_later(&self, change: i64, url: Zeroizing<String>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let clipboard = self.clipboard.clone();
         runtime.spawn(async move {
             tokio::time::sleep(CLIPBOARD_LIFETIME).await;
-            clipboard.clear_if_unchanged(change);
+            clipboard.clear_if_ours(change, &url);
         });
     }
 
-    /// Clears our URL from the clipboard if it is still the last thing copied.
+    /// Clears our URL from the clipboard if it is still there.
     fn clear_clipboard_now(&self) {
-        if let Some(change) = lock(&self.copied).take() {
-            self.clipboard.clear_if_unchanged(change);
+        if let Some((change, url)) = lock(&self.copied).take() {
+            self.clipboard.clear_if_ours(change, &url);
         }
     }
 

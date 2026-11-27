@@ -150,6 +150,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotation_and_shutdown_clear_only_our_url() {
+        let clipboard = Arc::new(FakeClipboard::default());
+        let app = app(clipboard.clone());
+        ask(&app, &format!("register {TOKEN}")).await;
+        ask(&app, &format!("copy {TOKEN}")).await;
+
+        // Another app re-writes the same URL: still ours, so it goes.
+        let url = clipboard.text().unwrap();
+        clipboard.copy_other(&url);
+        app.rotate_if_expired(SystemTime::now() + Duration::from_secs(7200));
+        assert_eq!(clipboard.text(), None);
+
+        // Something else copied after us stays.
+        ask(&app, &format!("copy {TOKEN}")).await;
+        clipboard.copy_other("the user's own text");
+        app.shutdown();
+        assert_eq!(clipboard.text().as_deref(), Some("the user's own text"));
+    }
+
+    #[tokio::test]
     async fn rejects_malformed_lines() {
         let app = app(Arc::new(FakeClipboard::default()));
         assert_eq!(ask(&app, "copy").await, "err bad-request");

@@ -9,8 +9,10 @@ pub trait Clipboard: Send + Sync {
     /// Writes `text` and returns the clipboard's change count after the write.
     fn write_concealed(&self, text: &str) -> Result<i64, String>;
 
-    /// Clears the clipboard, but only if nothing else was copied since `change`.
-    fn clear_if_unchanged(&self, change: i64);
+    /// Clears the clipboard if it still holds what we wrote: nothing was copied
+    /// since `change`, or the text is still `ours` (another app may re-write
+    /// the same text, which bumps the change count).
+    fn clear_if_ours(&self, change: i64, ours: &str);
 }
 
 pub fn system() -> Arc<dyn Clipboard> {
@@ -40,12 +42,15 @@ impl Clipboard for SystemClipboard {
         })
     }
 
-    fn clear_if_unchanged(&self, change: i64) {
-        use objc2_app_kit::NSPasteboard;
+    fn clear_if_ours(&self, change: i64, ours: &str) {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 
         objc2::rc::autoreleasepool(|_| {
             let board = NSPasteboard::generalPasteboard();
-            if board.changeCount() as i64 == change {
+            // SAFETY: NSPasteboardTypeString is an immutable AppKit constant.
+            let current = board.stringForType(unsafe { NSPasteboardTypeString });
+            let still_ours = current.is_some_and(|text| text.to_string() == ours);
+            if board.changeCount() as i64 == change || still_ours {
                 board.clearContents();
             }
         });
@@ -58,7 +63,7 @@ impl Clipboard for SystemClipboard {
         Err("copying is only supported on macOS for now".to_owned())
     }
 
-    fn clear_if_unchanged(&self, _change: i64) {}
+    fn clear_if_ours(&self, _change: i64, _ours: &str) {}
 }
 
 #[cfg(test)]
@@ -78,7 +83,7 @@ pub mod fake {
             self.inner.lock().unwrap().0.clone()
         }
 
-        /// Something else gets copied.
+        /// Another app copies `text`.
         pub fn copy_other(&self, text: &str) {
             let mut inner = self.inner.lock().unwrap();
             inner.0 = Some(text.to_owned());
@@ -94,9 +99,9 @@ pub mod fake {
             Ok(inner.1)
         }
 
-        fn clear_if_unchanged(&self, change: i64) {
+        fn clear_if_ours(&self, change: i64, ours: &str) {
             let mut inner = self.inner.lock().unwrap();
-            if inner.1 == change {
+            if inner.1 == change || inner.0.as_deref() == Some(ours) {
                 inner.0 = None;
                 inner.1 += 1;
             }
